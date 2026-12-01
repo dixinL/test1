@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
   schedule:
-    # 北京时间每天早上2点 = UTC 18:00（前一天）
-    - cron: "0 18 * * *"
+    # 北京时间每天凌晨0点 = UTC 16:00（当天）
+    - cron: "0 16 * * *"
   workflow_dispatch:  # 允许手动触发
 
 permissions:

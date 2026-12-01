@@ -227,8 +227,9 @@ def fetch_and_store_congestion(conn, days_back: int = 30, level: int = 2) -> int
 INDEX_KLINE_URL = 'https://push2his.eastmoney.com/api/qt/stock/kline/get'
 
 # — 东财 push2his 风控应对 —
-# 数据中心 IP（CI/Azure 段）会概率性触发风控断连（RemoteDisconnected）；
-# 同域名同指纹重试无效，必须换域名 + 浏览器指纹 + 分钟级退避跨过风控窗口。
+# 数据中心 IP（CI/Azure 段）会整段时间性封禁（RemoteDisconnected）；
+# 换域名+浏览器指纹+分钟级退避在本地有效，但 CI 实测（2026-11-24/12-01）6 次
+# 连发仍全失败——故东财仅作首选，失败后回退新浪源（见 _index_klines）。
 EM_KLINE_HOSTS = (
     'push2his.eastmoney.com',
     '1.push2his.eastmoney.com',
@@ -265,24 +266,56 @@ def _em_kline_request(params: dict) -> list:
     raise last_err if last_err else RuntimeError('东财 kline 请求失败')
 
 
-def fetch_index_daily(symbol: str, beg: str, end: str) -> list:
-    """拉取大盘指数日线收盘（东方财富 kline 接口），返回 [(trade_date, close)] 升序。
+def _sina_index_daily(symbol: str, beg: str, end: str) -> list:
+    """新浪历史日线（东财风控回退源，全历史）。返回 [(d, close, vol手, None)]。
 
-    symbol: 'sh000001'=上证指数 / 'sz399001'=深证成指；beg/end: 'YYYY-MM-DD'。"""
-    secid = ('1.' if symbol.startswith('sh') else '0.') + symbol[2:]
+    新浪 volume 单位为股（东财为手），÷100 归一——2026-11-17 对账一致；
+    新浪不提供成交额，amount 返回 None（入库 NULL，待东财可用时由 env 段
+    amount IS NULL 回补逻辑自动补齐，turnover 同日恢复）。"""
+    df = ak.stock_zh_index_daily(symbol=symbol)
+    df['date'] = df['date'].astype(str)
+    out = []
+    for d, close, vol in zip(df['date'], df['close'], df['volume']):
+        if beg <= d <= end:
+            out.append((d, float(close), float(vol) / 100.0, None))
+    return out
+
+
+def _index_klines(symbol: str, beg: str, end: str, full: bool) -> list:
+    """指数日线统一入口：东财优先、新浪回退。
+
+    full=True 返回 [(d, close, volume手, amount元)]；False 返回 [(d, close)]。
+    回退时 close/volume 口径与东财一致，amount 缺失入库 NULL 自愈。"""
+    params = {'secid': ('1.' if symbol.startswith('sh') else '0.') + symbol[2:],
+              'klt': '101', 'fqt': '1',
+              'beg': beg.replace('-', ''), 'end': end.replace('-', ''),
+              'fields1': 'f1,f2,f3,f4,f5',
+              'fields2': 'f51,f53,f56,f57' if full else 'f51,f53'}
     try:
-        klines = _em_kline_request(
-            {'secid': secid, 'klt': '101', 'fqt': '1',
-             'beg': beg.replace('-', ''), 'end': end.replace('-', ''),
-             'fields1': 'f1,f2,f3,f4,f5', 'fields2': 'f51,f53'})
-    except Exception as err:
-        raise RuntimeError(
-            f'拉取指数 {symbol} 失败（重试 {FETCH_MAX_RETRY} 次）: {err}') from err
+        klines = _em_kline_request(params)
+    except Exception as em_err:
+        print('[fetch] 东财指数不可用({} {}~{})，回退新浪源: {}'.format(
+            symbol, beg, end, em_err))
+        rows = _sina_index_daily(symbol, beg, end)
+        return rows if full else [(d, c) for d, c, _v, _a in rows]
     out = []
     for k in klines:
-        d, v = k.split(',')[:2]
-        out.append((d, float(v)))
+        parts = k.split(',')
+        if full:
+            if len(parts) < 4:
+                continue
+            out.append((parts[0], float(parts[1]),
+                        float(parts[2] or 0), float(parts[3] or 0)))
+        else:
+            out.append((parts[0], float(parts[1])))
     return out
+
+
+def fetch_index_daily(symbol: str, beg: str, end: str) -> list:
+    """拉取大盘指数日线收盘，返回 [(trade_date, close)] 升序。
+
+    symbol: 'sh000001'=上证指数 / 'sz399001'=深证成指；beg/end: 'YYYY-MM-DD'。"""
+    return _index_klines(symbol, beg, end, full=False)
 
 
 def fetch_and_store_index(conn, symbol: str, name: str,
@@ -447,26 +480,11 @@ def env_cutoff_date() -> str:
 
 
 def fetch_index_daily_full(symbol: str, beg: str, end: str) -> list:
-    """拉取指数日线（收盘+成交量+成交额，东财 kline）。
+    """拉取指数日线（收盘+成交量+成交额，东财优先、新浪回退）。
 
-    返回 [(trade_date, close, volume, amount)]；volume 单位手、amount 单位元。"""
-    secid = ('1.' if symbol.startswith('sh') else '0.') + symbol[2:]
-    try:
-        klines = _em_kline_request(
-            {'secid': secid, 'klt': '101', 'fqt': '1',
-             'beg': beg.replace('-', ''), 'end': end.replace('-', ''),
-             'fields1': 'f1,f2,f3,f4,f5', 'fields2': 'f51,f53,f56,f57'})
-    except Exception as err:
-        raise RuntimeError(
-            f'拉取指数(全字段) {symbol} 失败（重试 {FETCH_MAX_RETRY} 次）: {err}') from err
-    out = []
-    for k in klines:
-        parts = k.split(',')
-        if len(parts) < 4:
-            continue
-        out.append((parts[0], float(parts[1]),
-                    float(parts[2] or 0), float(parts[3] or 0)))
-    return out
+    返回 [(trade_date, close, volume, amount)]；volume 单位手、amount 单位元。
+    新浪回退时 amount 为 None（入库 NULL，东财恢复后自动回补）。"""
+    return _index_klines(symbol, beg, end, full=True)
 
 
 def fetch_us10y() -> dict:
