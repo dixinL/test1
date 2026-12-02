@@ -95,10 +95,15 @@ def refresh_industries(conn) -> int:
     return len(items)
 
 
+PRICE_SLEEP = 1.0                  # 逐板块拉取间隔（秒），避免申万接口连发压力
+
+
 def refresh_prices(conn, industries, verbose=True) -> dict:
-    """点位：逐板块增量拉取。返回 {'ok': n, 'failed': n, 'inserted': n}。"""
+    """点位：逐板块增量拉取（板块间等 PRICE_SLEEP 秒）。返回 {'ok': n, 'failed': n, 'inserted': n}。"""
     ok = failed = inserted = 0
-    for it in industries:
+    for i, it in enumerate(industries):
+        if i:
+            time.sleep(PRICE_SLEEP)
         stat = swfetch.fetch_and_store_price(
             conn, it['sw_code'], it['sw_name'], verbose=verbose)
         if stat['status'] == 'ok':
