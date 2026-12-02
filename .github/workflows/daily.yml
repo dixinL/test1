@@ -3,10 +3,12 @@ name: 每日行业报告
 on:
   push:
     branches: [main]
-  schedule:
-    # 北京时间每天凌晨0点 = UTC 16:00（当天）
-    - cron: "0 16 * * *"
-  workflow_dispatch:  # 允许手动触发
+  # schedule 已停用：日常运行改由第三方外部准点触发 workflow_dispatch
+  # （GitHub 内置 schedule 排队延迟实测可达 5~14h）；恢复内置定时取消注释即可
+  # schedule:
+  #   # 北京时间每天凌晨0点 = UTC 16:00（当天）
+  #   - cron: "0 16 * * *"
+  workflow_dispatch:  # 手动触发入口（第三方外部触发也走这里）
 
 permissions:
   contents: write
