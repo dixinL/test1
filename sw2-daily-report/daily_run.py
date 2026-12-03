@@ -5,9 +5,8 @@
   1. 生成分析报告 (action_report)
   2. 生成热力图 (draw_heatmap: width + congestion；默认关闭，--image 显式开启)
 
-RSS 订阅与微信推送由总线 analysis-hub 独占负责（generate_rss.py /
-wxpusher_notify.py，基于 report/ 下的报告文件生成）；本脚本不产出
-任何 RSS/HTML 页面。
+微信推送由总线 analysis-hub 独占负责（wxpusher_notify.py，基于 report/
+下的报告文件推送）；本脚本不产出任何页面。
 
 用法:
   python daily_run.py              # 默认: 只生成报告
@@ -15,7 +14,7 @@ wxpusher_notify.py，基于 report/ 下的报告文件生成）；本脚本不�
   python daily_run.py --no-report  # 不生成报告
 
 输出:
-  report/action_report_YYYY-MM-DD.md   # 分析报告 (RSS 数据源)
+  report/action_report_YYYY-MM-DD.md   # 分析报告 (推送数据源)
 """
 
 import os

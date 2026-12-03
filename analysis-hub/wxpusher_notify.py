@@ -31,7 +31,6 @@ DAILY_REPORT_DIR = os.path.join(REPO_DIR, "sw2-daily-report", "report")
 # ====== 配置：只读环境变量，明文不入代码（CI 用 secrets 注入）======
 WXPUSHER_APP_TOKEN = os.environ.get("WXPUSHER_APP_TOKEN", "")
 WXPUSHER_UIDS = [u.strip() for u in os.environ.get("WXPUSHER_UIDS", "").split(",") if u.strip()]
-SITE_URL = "https://dixinl.github.io/test1/sw2-daily-report/"
 MAX_CONTENT_BYTES = 36000  # WxPusher 硬上限 40000 字节, 留余量
 # ==========================================
 
@@ -250,18 +249,17 @@ def send_wxpusher(report_path, data_date):
         position = "仓位={}".format(pm.group(1))
 
     # ---- 构建推送内容：HTML 渲染（标题/涨跌带颜色），超限按最小标题从后往前删段 ----
-    tail_link = '<hr/><p><a href="{0}">查看完整报告(含图表)</a> | 数据截止: {1}</p>'.format(
-        SITE_URL, data_date)
-    content = _md_to_html(full_report.rstrip()) + tail_link
+    tail_line = '<hr/><p>数据截止: {0}</p>'.format(data_date)
+    content = _md_to_html(full_report.rstrip()) + tail_line
     if len(content.encode("utf-8")) <= MAX_CONTENT_BYTES:
         print("  [WxPusher] 模式: 整篇推送全文 (HTML {:.0f}KB <= 上限 {:.0f}KB)".format(
             len(content.encode("utf-8")) / 1024, MAX_CONTENT_BYTES / 1024))
     else:
         # 降级：不重组内容，只从尾部整段删除（先删最小级标题段，逐级放大）
-        budget = MAX_CONTENT_BYTES - len(tail_link.encode("utf-8")) - 500
+        budget = MAX_CONTENT_BYTES - len(tail_line.encode("utf-8")) - 500
         while True:
             trimmed_md = _trim_report(full_report.rstrip(), budget)
-            content = _md_to_html(trimmed_md) + tail_link
+            content = _md_to_html(trimmed_md) + tail_line
             if len(content.encode("utf-8")) <= MAX_CONTENT_BYTES or budget < 1000:
                 break
             budget = int(budget * 0.9)  # HTML 标签膨胀超预期时收紧预算重试
@@ -287,7 +285,6 @@ def send_wxpusher(report_path, data_date):
         "contentType": 2,          # 2=HTML（带内联颜色） / 3=Markdown / 1=text
         "topicIds": [],
         "uids": WXPUSHER_UIDS,
-        "url": SITE_URL,
     }
 
     try:

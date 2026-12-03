@@ -8,8 +8,8 @@
 执行完基础工具后，会整合两者的最新产物生成一份整合分析报告
 (analysis-hub/report/combined_{date}.md)——无论工具本次成败都会尝试生成，
 缺失/过期数据在报告中显式说明。可用 --no-combine 跳过。
-整合之后是分发环节：生成两份 RSS 订阅源（日报 + 趋势，--no-rss 关闭），
-并默认用 WxPusher 推送微信（--no-notify 关闭；--notify 保留兼容，等价于默认行为）。
+整合之后是分发环节：默认用 WxPusher 推送微信（--no-notify 关闭；
+--notify 保留兼容，等价于默认行为）。
 
 已注册工具:
   daily  -> 申万二级行业每日量化日报 (sw2-daily-report/daily_run.py)
@@ -23,9 +23,7 @@
   python run.py --no-refresh        # 跳过基础数据刷新（仅用库内现有数据）
   python run.py --no-combine        # 跑工具但不生成整合报告
   python run.py --combine-only      # 不跑工具，仅用现有产物生成整合报告
-  python run.py --no-rss            # 跑工具但不生成 RSS
   python run.py --no-notify         # 执行后不推送微信（WxPusher 默认开）
-  python run.py --rss-only          # 不跑工具，仅用现有产物生成两份 RSS
   python run.py --notify-only       # 不跑工具，仅推送最新日报
   python run.py --list              # 列出所有已注册工具
   python run.py trend -- --skip-fetch   # '--' 之后的参数透传给该工具
@@ -42,8 +40,7 @@
                       默认 --recompute-days 5 逐日重算覆盖滞后行)
   第 2 步 工具执行   daily / recommend 等 (纯读库，排在最后)
   第 3 步 整合报告   combine
-  第 4 步 分发       RSS×2 (generate_rss / generate_trend_rss) +
-                     WxPusher 微信推送（默认开，--no-notify 关闭）
+  第 4 步 分发       WxPusher 微信推送（默认开，--no-notify 关闭）
   trend 具有双重身份：既是第 1 步的二级数据生产者，也可作为工具显式运行
   （显式运行时跳过第 1 步的自动注入，避免重复计算）。--no-trend 跳过第 1 步。
 
@@ -113,8 +110,6 @@ REFRESH_ENTRY = os.path.join(GENERAL_DATA_DIR, 'refresh.py')
 # --no-csv 不加：二级数据也要产出 sw_trend_summary_*.csv 供 combine 三章消费
 TREND_SECONDARY_ARGS = ['--skip-fetch', '--no-excel', '--recompute-days', '5']
 
-RSS_ENTRY = os.path.join(HUB_DIR, 'generate_rss.py')
-TREND_RSS_ENTRY = os.path.join(HUB_DIR, 'generate_trend_rss.py')
 NOTIFY_ENTRY = os.path.join(HUB_DIR, 'wxpusher_notify.py')
 
 
@@ -186,21 +181,6 @@ def run_hub_script(entry, args=None):
     sys.stdout.flush()
 
     return subprocess.run(cmd, cwd=HUB_DIR, env=_child_env()).returncode
-
-
-def run_rss():
-    """生成两份 RSS 订阅源（日报 + 趋势）。返回是否全部成功。
-
-    RSS 文件是 CI 的提交物，属关键产物，失败计入主流程失败。"""
-    ok = True
-    for label, entry in (('日报', RSS_ENTRY), ('趋势分析', TREND_RSS_ENTRY)):
-        print('-----------------------------------------------------------------')
-        print('[hub] 分发: 生成{} RSS'.format(label))
-        sys.stdout.flush()
-        if run_hub_script(entry) != 0:
-            ok = False
-            print('[hub] [WARN] {} RSS 生成失败'.format(label))
-    return ok
 
 
 def run_notify():
@@ -521,20 +501,15 @@ def main():
         combine_report.generate(tool_results=None)
         return 0
 
-    rss_only = '--rss-only' in argv
     notify_only = '--notify-only' in argv
 
-    # rss-only / notify-only 分发模式
-    if rss_only or notify_only:
+    # notify-only 分发模式
+    if notify_only:
         print('=================================================================')
-        print('[hub] 仅分发（RSS{}，不运行数据刷新/工具/整合）'.format('+微信推送' if notify_only else ''))
+        print('[hub] 仅分发（微信推送，不运行数据刷新/工具/整合）')
         print('=================================================================')
-        any_failed = False
-        if rss_only and not run_rss():
-            any_failed = True
-        if notify_only:
-            run_notify()
-        return 1 if any_failed else 0
+        run_notify()
+        return 0
 
     no_refresh = '--no-refresh' in argv
     argv = [a for a in argv if a != '--no-refresh']
@@ -542,9 +517,8 @@ def main():
     no_trend = '--no-trend' in argv
     argv = [a for a in argv if a != '--no-trend']
 
-    no_rss = '--no-rss' in argv
     no_notify = '--no-notify' in argv
-    argv = [a for a in argv if a not in ('--no-rss', '--notify', '--no-notify')]
+    argv = [a for a in argv if a not in ('--notify', '--no-notify')]
 
     selected, passthrough = parse_args(argv)
     start = datetime.now()
@@ -609,12 +583,6 @@ def main():
         print('[hub] [WARN] 快照修剪失败（非关键步骤，不影响退出码）')
 
     # 3. 分发
-    if not no_rss:
-        if not run_rss():
-            any_failed = True
-    else:
-        print('[hub] 跳过 RSS 生成 (--no-rss)')
-
     if not no_notify:
         run_notify()
 
