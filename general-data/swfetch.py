@@ -32,6 +32,7 @@ except ImportError as exc:
 HIST_PERIOD = 'day'
 FETCH_MAX_RETRY = 3
 FETCH_RETRY_BACKOFF = 2.0
+FETCH_SLEEP = 0.3                  # 板块间基础间隔（被 sw2-trend-analysis/config.py 引入；refresh_prices 现以 PRICE_SLEEP=1s 控制节奏）
 MIN_VALID_CLOSE = 0.0
 MAX_DAILY_CHANGE = 0.5
 
